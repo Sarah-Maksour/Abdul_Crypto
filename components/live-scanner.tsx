@@ -10,6 +10,7 @@ export type MomentumCandidate = {
   changePct: number
   direction: 'up' | 'down'
   score: number
+  alignment: number
 }
 
 export type FuturesSignal = {

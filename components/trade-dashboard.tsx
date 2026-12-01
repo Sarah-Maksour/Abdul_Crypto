@@ -196,6 +196,9 @@ function classifyTrend(indicators: MarketSnapshot['indicators'] | undefined, pri
 
 const EARLY_MOMENTUM_CHANGE_PCT = 0.15
 const EARLY_MOMENTUM_COOLDOWN_MS = 5 * 60 * 1000
+const EARLY_MOMENTUM_MIN_ALIGNMENT = 3
+const ANTI_CHASE_MAX_STRETCH_PCT = 1.2
+const ANTI_CHASE_MAX_CANDLE_PCT = 0.9
 
 function formatTimeAgoAr(detectedAt: number): string {
   const seconds = Math.floor((Date.now() - detectedAt) / 1000)
@@ -573,6 +576,7 @@ export default function TradeDashboard() {
         changePct,
         direction: sign > 0 ? 'up' as const : 'down' as const,
         score: Math.abs(changePct) * (1 + alignedSteps / steps.length) + Math.min(0.5, Math.log10(ticker.volume24h / 25000) / 10),
+        alignment: alignedSteps,
       }]
     }).sort((a, b) => b.score - a.score).slice(0, 5)
 
@@ -591,6 +595,17 @@ export default function TradeDashboard() {
     const now = Date.now()
     for (const candidate of momentumCandidates) {
       if (Math.abs(candidate.changePct) < EARLY_MOMENTUM_CHANGE_PCT) continue
+      if (candidate.alignment < EARLY_MOMENTUM_MIN_ALIGNMENT) continue
+      const recentSamples = priceHistory.current.get(candidate.symbol) ?? []
+      const sampleBaseline = recentSamples.find((sample) => now - sample.time >= 6000) ?? recentSamples[0]
+      if (sampleBaseline && sampleBaseline.price > 0) {
+        const stretchPct = Math.abs((candidate.price - sampleBaseline.price) / sampleBaseline.price) * 100
+        if (stretchPct > ANTI_CHASE_MAX_STRETCH_PCT) continue
+      }
+      const tickerCandle = tickers?.find((item) => item.symbol === candidate.symbol)
+      const changePct24h = tickerCandle?.change24h ?? 0
+      if (candidate.direction === 'up' && changePct24h > ANTI_CHASE_MAX_CANDLE_PCT) continue
+      if (candidate.direction === 'down' && changePct24h < -ANTI_CHASE_MAX_CANDLE_PCT) continue
       const lastAlert = earlyMomentumCooldowns.current.get(candidate.symbol) ?? 0
       if (now - lastAlert < EARLY_MOMENTUM_COOLDOWN_MS) continue
       earlyMomentumCooldowns.current.set(candidate.symbol, now)
