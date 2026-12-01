@@ -27,6 +27,7 @@ export type FuturesSignal = {
   available: boolean
   biasScore: number
   consensusScore: number
+  trend: 'bullish' | 'bearish' | 'sideways'
 }
 
 function price(value: number) {

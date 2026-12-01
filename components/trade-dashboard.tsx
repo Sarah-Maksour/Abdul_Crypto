@@ -159,6 +159,8 @@ function CandleChart({ candles, forecast, loading }: { candles: Candle[]; foreca
   )
 }
 
+type TrendState = 'bullish' | 'bearish' | 'sideways'
+
 type CompletedOpportunity = {
   symbol: string
   baseCoin: string
@@ -170,10 +172,30 @@ type CompletedOpportunity = {
   stop: number | null
   price: number
   firstDetectedAt: number
+  trend: TrendState
 }
 
 const TELEGRAM_BOT_TOKEN_FALLBACK = '9055457414:AAEw-cvr2yomOvBFhsIuMSqQgqN8TmDUFUY'
 const TELEGRAM_CHAT_ID_FALLBACK = '6281055314'
+
+function classifyTrend(indicators: MarketSnapshot['indicators'] | undefined, price: number | undefined): TrendState {
+  if (!indicators || !price || !Number.isFinite(price) || price <= 0) return 'sideways'
+  const belowVwap = price < indicators.vwap
+  const belowEma = price < indicators.ema21 && indicators.ema21 < indicators.ema50
+  const weakRsi = indicators.rsi < 40
+  const strongAdx = indicators.adx >= 20
+  const bearishVotes = [belowVwap, belowEma, weakRsi].filter(Boolean).length
+  if (bearishVotes >= 2 && strongAdx) return 'bearish'
+  const aboveVwap = price > indicators.vwap
+  const aboveEma = price > indicators.ema21 && indicators.ema21 > indicators.ema50
+  const strongRsi = indicators.rsi > 60
+  const bullishVotes = [aboveVwap, aboveEma, strongRsi].filter(Boolean).length
+  if (bullishVotes >= 2 && strongAdx) return 'bullish'
+  return 'sideways'
+}
+
+const EARLY_MOMENTUM_CHANGE_PCT = 0.15
+const EARLY_MOMENTUM_COOLDOWN_MS = 5 * 60 * 1000
 
 function formatTimeAgoAr(detectedAt: number): string {
   const seconds = Math.floor((Date.now() - detectedAt) / 1000)
@@ -209,12 +231,14 @@ function formatAbuDhabiTime(timestamp: number): string {
 
 async function sendTelegramAlert(opp: CompletedOpportunity): Promise<void> {
   const directionLabel = opp.direction === 'up' ? 'صاعد 🟢' : 'هابط 🔴'
+  const trendLabel = opp.trend === 'bullish' ? 'صاعد 🟢' : opp.trend === 'bearish' ? 'هابط 🔴' : 'عرضي ⚪'
   const coinLabel = opp.baseCoin || opp.symbol.replace(/USDT$/, '')
   const lines = [
     '🔔 <b>فرصة مؤكدة — ميل 4+/5 وتوافق 5/5</b>',
     '',
     `العملة: <b>${coinLabel}</b> (${opp.symbol})`,
     `الاتجاه: ${directionLabel}`,
+    `حالة الترند: ${trendLabel}`,
     `السعر الحالي: ${formatUsd(opp.price)}`,
   ]
   if (opp.entry !== null) lines.push(`دخول مرجعي: ${formatUsd(opp.entry)}`)
@@ -474,6 +498,7 @@ export default function TradeDashboard() {
   const [alertBanner, setAlertBanner] = useState<CompletedOpportunity | null>(null)
   const notifiedOpps = useRef(new Set<string>())
   const firstDetectionTimes = useRef(new Map<string, number>())
+  const earlyMomentumCooldowns = useRef(new Map<string, number>())
   const priceHistory = useRef(new Map<string, { time: number; price: number }[]>())
   const lastScanBatchAt = useRef(0)
   const marketKey = `/api/market?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}`
@@ -511,9 +536,9 @@ export default function TradeDashboard() {
   const candleElapsed = current ? Math.max(0, Date.now() - current.time) % intervalMs : 0
   const timeRemaining = Math.max(0, intervalMs - candleElapsed)
   const remainingLabel = `${String(Math.floor(timeRemaining / 60_000)).padStart(2, '0')}:${String(Math.floor((timeRemaining % 60_000) / 1000)).padStart(2, '0')}`
-  const bullish = (indicators?.bias ?? 0) > 0
-  const bearish = (indicators?.bias ?? 0) < 0
   const biasScore = indicators ? `${Math.min(5, Math.abs(indicators.bias))}/5` : '—'
+  const selectedTrend = classifyTrend(indicators, displayedPrice)
+  const trendLabel = selectedTrend === 'bullish' ? 'ترند صاعد' : selectedTrend === 'bearish' ? 'ترند هابط' : 'عرضي'
   useEffect(() => {
     if (!tickers?.length) return
     const now = Date.now()
@@ -562,6 +587,32 @@ export default function TradeDashboard() {
   }, [tickers])
 
   useEffect(() => {
+    if (!momentumCandidates.length) return
+    const now = Date.now()
+    for (const candidate of momentumCandidates) {
+      if (Math.abs(candidate.changePct) < EARLY_MOMENTUM_CHANGE_PCT) continue
+      const lastAlert = earlyMomentumCooldowns.current.get(candidate.symbol) ?? 0
+      if (now - lastAlert < EARLY_MOMENTUM_COOLDOWN_MS) continue
+      earlyMomentumCooldowns.current.set(candidate.symbol, now)
+      const directionLabel = candidate.direction === 'up' ? 'زخم صاعد 🟢' : 'زخم هابط 🔴'
+      const lines = [
+        '⚡ <b>تنبيه زخم مبكر</b>',
+        '',
+        `العملة: <b>${candidate.short}</b> (${candidate.symbol})`,
+        `الاتجاه: ${directionLabel}`,
+        `السعر الحالي: ${formatUsd(candidate.price)}`,
+        `التغير اللحظي: ${candidate.changePct > 0 ? '+' : ''}${candidate.changePct.toFixed(2)}%`,
+        `التوقيت المحلي (أبوظبي): ${formatAbuDhabiTime(now)}`,
+      ]
+      void fetch('/api/telegram', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: lines.join('\n') }),
+      }).catch(() => undefined)
+    }
+  }, [momentumCandidates])
+
+  useEffect(() => {
     if (!scannerSignals?.length) {
       if (completedOpps.size > 0) setCompletedOpps(new Map())
       return
@@ -590,6 +641,7 @@ export default function TradeDashboard() {
           stop: signal.stop,
           price: ticker?.price ?? 0,
           firstDetectedAt: firstDetectionTimes.current.get(signal.symbol) ?? Date.now(),
+          trend: signal.trend,
         })
       }
     }
@@ -657,6 +709,7 @@ export default function TradeDashboard() {
       stop: 49200,
       price: 50100,
       firstDetectedAt: Date.now(),
+      trend: 'bullish',
     }
     void sendTelegramAlert(testOpp)
     try {
@@ -769,7 +822,7 @@ export default function TradeDashboard() {
             <div className="pattern-strip">
               <div className="pattern-icon"><Waves /></div>
               <div className="pattern-copy"><small>النمط على آخر شمعة مغلقة</small><b>{indicators?.patterns.join(' · ') ?? 'جارٍ قراءة الشموع'}</b></div>
-              <span className={`bias-chip ${bullish ? 'bias-up' : bearish ? 'bias-down' : 'bias-neutral'}`}>{bullish ? <TrendingUp /> : bearish ? <TrendingDown /> : <Activity />}{bullish ? 'ميل صاعد' : bearish ? 'ميل هابط' : 'متوازن'} · {biasScore}</span>
+              <span className={`bias-chip ${selectedTrend === 'bullish' ? 'bias-up' : selectedTrend === 'bearish' ? 'bias-down' : 'bias-neutral'}`}>{selectedTrend === 'bullish' ? <TrendingUp /> : selectedTrend === 'bearish' ? <TrendingDown /> : <Activity />}{trendLabel} · {biasScore}</span>
             </div>
 
             <IndicatorStrip indicators={indicators} price={displayedPrice} />

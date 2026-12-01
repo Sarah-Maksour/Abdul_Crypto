@@ -18,6 +18,7 @@ type ScanSignal = {
   available: boolean
   biasScore: number
   consensusScore: number
+  trend: 'bullish' | 'bearish' | 'sideways'
 }
 
 export async function GET(request: Request) {
@@ -44,15 +45,31 @@ export async function GET(request: Request) {
     const market = await getMarketSnapshot(symbol, '1m')
     const { indicators } = market
     const last = market.price
+    const biasScore = Math.min(5, Math.abs(indicators.bias))
+    const directionSign = Math.sign(indicators.bias)
+    const upward = directionSign >= 0
+    const belowVwap = last < indicators.vwap
+    const belowEma = last < indicators.ema21 && indicators.ema21 < indicators.ema50
+    const weakRsi = indicators.rsi < 40
+    const aboveVwap = last > indicators.vwap
+    const aboveEma = last > indicators.ema21 && indicators.ema21 > indicators.ema50
+    const strongRsi = indicators.rsi > 60
+    const bearishVotes = [belowVwap, belowEma, weakRsi].filter(Boolean).length
+    const bullishVotes = [aboveVwap, aboveEma, strongRsi].filter(Boolean).length
+    const trend = bearishVotes >= 2 && indicators.adx >= 20
+      ? 'bearish' as const
+      : bullishVotes >= 2 && indicators.adx >= 20
+        ? 'bullish' as const
+        : 'sideways' as const
     const consensusScore = [
-      last > indicators.vwap ? 1 : 0,
-      indicators.rsi > 60 ? 1 : 0,
-      last > indicators.ema21 && indicators.ema21 > indicators.ema50 ? 1 : 0,
+      upward ? (last > indicators.vwap ? 1 : 0) : (last < indicators.vwap ? 1 : 0),
+      upward ? (indicators.rsi > 60 ? 1 : 0) : (indicators.rsi < 40 ? 1 : 0),
+      upward
+        ? (last > indicators.ema21 && indicators.ema21 > indicators.ema50 ? 1 : 0)
+        : (last < indicators.ema21 && indicators.ema21 < indicators.ema50 ? 1 : 0),
       indicators.adx >= 25 ? 1 : 0,
       indicators.volumeRatio >= 1.2 ? 1 : 0,
     ].reduce((sum, item) => sum + item, 0)
-    const biasScore = Math.min(5, Math.abs(indicators.bias))
-    const directionSign = Math.sign(indicators.bias)
     const momentumSign = directions[index] === 'down' ? -1 : 1
     const confirmed = Math.abs(indicators.bias) >= 3
       && directionSign === momentumSign
@@ -79,6 +96,7 @@ export async function GET(request: Request) {
       available: true,
       biasScore,
       consensusScore,
+      trend,
     }
   }))
 
@@ -97,6 +115,7 @@ export async function GET(request: Request) {
     available: false,
     biasScore: 0,
     consensusScore: 0,
+    trend: 'sideways',
   })
   return NextResponse.json(signals, { headers: { 'Cache-Control': 'public, s-maxage=1, stale-while-revalidate=2' } })
 }
