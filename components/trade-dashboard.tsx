@@ -200,6 +200,9 @@ function classifyTrend(indicators: MarketSnapshot['indicators'] | undefined, pri
 
 const EARLY_MOMENTUM_CHANGE_PCT = 0.15
 const EARLY_MOMENTUM_COOLDOWN_MS = 5 * 60 * 1000
+const TELEGRAM_PER_COIN_COOLDOWN_MS = 180 * 1000
+const TELEGRAM_MAX_ALERTS = 2
+const TELEGRAM_RATE_WINDOW_MS = 60 * 1000
 const EARLY_MOMENTUM_MIN_ALIGNMENT = 3
 const ANTI_CHASE_MAX_STRETCH_PCT = 1.2
 const ANTI_CHASE_MAX_CANDLE_PCT = 0.9
@@ -510,6 +513,17 @@ export default function TradeDashboard() {
   const notifiedOpps = useRef(new Set<string>())
   const firstDetectionTimes = useRef(new Map<string, number>())
   const earlyMomentumCooldowns = useRef(new Map<string, number>())
+  const telegramCoinCooldowns = useRef(new Map<string, number>())
+  const telegramSendTimes = useRef<number[]>([])
+
+  function canSendTelegram(now: number): boolean {
+    const windowStart = now - TELEGRAM_RATE_WINDOW_MS
+    const recent = telegramSendTimes.current.filter((time) => time > windowStart)
+    telegramSendTimes.current = recent
+    if (recent.length >= TELEGRAM_MAX_ALERTS) return false
+    telegramSendTimes.current.push(now)
+    return true
+  }
   const altUniverse = useRef<string[]>([])
   const batchCursor = useRef(0)
   const batchBusy = useRef(false)
@@ -519,14 +533,14 @@ export default function TradeDashboard() {
   const marketKey = `/api/market?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}`
   const activeForecastKey = `${symbol}:${timeframe}`
   const { data: market, error: marketError, isLoading: marketLoading, mutate: refreshMarket } = useSWR<MarketSnapshot>(marketKey, fetcher, {
-    refreshInterval: 5000,
-    dedupingInterval: 4000,
+    refreshInterval: 15000,
+    dedupingInterval: 14000,
     revalidateOnFocus: true,
     keepPreviousData: true,
   })
   const { data: tickers, error: tickersError, isLoading: tickersLoading, mutate: refreshTickers } = useSWR<Ticker[]>('/api/markets', fetcher, {
-    refreshInterval: 5000,
-    dedupingInterval: 4000,
+    refreshInterval: 15000,
+    dedupingInterval: 14000,
     revalidateOnFocus: true,
     keepPreviousData: true,
   })
@@ -664,7 +678,10 @@ export default function TradeDashboard() {
       if (candidate.direction === 'down' && changePct24h < -ANTI_CHASE_MAX_CANDLE_PCT) continue
       const lastAlert = earlyMomentumCooldowns.current.get(candidate.symbol) ?? 0
       if (now - lastAlert < EARLY_MOMENTUM_COOLDOWN_MS) continue
+      if (now - (telegramCoinCooldowns.current.get(candidate.symbol) ?? 0) < TELEGRAM_PER_COIN_COOLDOWN_MS) continue
+      if (!canSendTelegram(now)) continue
       earlyMomentumCooldowns.current.set(candidate.symbol, now)
+      telegramCoinCooldowns.current.set(candidate.symbol, now)
       const directionLabel = candidate.direction === 'up' ? 'زخم صاعد 🟢' : 'زخم هابط 🔴'
       const lines = [
         '⚡ <b>تنبيه زخم مبكر</b>',
@@ -734,11 +751,19 @@ export default function TradeDashboard() {
     }
     setCompletedOpps(nextOpps)
     if (newlyCompleted.length > 0) {
-      const latest = newlyCompleted[newlyCompleted.length - 1]
-      setAlertBanner(latest)
-      playAlertSound()
-      void sendTelegramAlert(latest)
-      setTimeout(() => setAlertBanner((current) => current === latest ? null : current), 8000)
+      const latest = newlyCompleted.find((opp) => {
+        const lastSent = telegramCoinCooldowns.current.get(opp.symbol) ?? 0
+        return Date.now() - lastSent >= TELEGRAM_PER_COIN_COOLDOWN_MS
+      })
+      if (latest) {
+        if (canSendTelegram(Date.now())) {
+          telegramCoinCooldowns.current.set(latest.symbol, Date.now())
+          void sendTelegramAlert(latest)
+        }
+        setAlertBanner(latest)
+        playAlertSound()
+        setTimeout(() => setAlertBanner((current) => current === latest ? null : current), 8000)
+      }
     }
   }, [altSignals, contracts, tickers])
 
