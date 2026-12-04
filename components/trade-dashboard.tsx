@@ -161,6 +161,8 @@ function CandleChart({ candles, forecast, loading }: { candles: Candle[]; foreca
 
 type TrendState = 'bullish' | 'bearish' | 'sideways'
 
+type AltSignal = FuturesSignal & { biasSign: number }
+
 type CompletedOpportunity = {
   symbol: string
   baseCoin: string
@@ -173,6 +175,8 @@ type CompletedOpportunity = {
   price: number
   firstDetectedAt: number
   trend: TrendState
+  patterns: string[]
+  volumeRatio: number
 }
 
 const TELEGRAM_BOT_TOKEN_FALLBACK = '9055457414:AAEw-cvr2yomOvBFhsIuMSqQgqN8TmDUFUY'
@@ -199,6 +203,11 @@ const EARLY_MOMENTUM_COOLDOWN_MS = 5 * 60 * 1000
 const EARLY_MOMENTUM_MIN_ALIGNMENT = 3
 const ANTI_CHASE_MAX_STRETCH_PCT = 1.2
 const ANTI_CHASE_MAX_CANDLE_PCT = 0.9
+const EXCLUDED_BASES = new Set(['BTC', 'ETH', 'SOL', 'XAUT'])
+const MAX_SCAN_COINS = 100
+const ALTSCAN_MIN_VOLUME_24H = 1_000_000
+const ALERT_MIN_BIAS = 4
+const ALERT_MIN_CONFLUENCE = 4
 
 function formatTimeAgoAr(detectedAt: number): string {
   const seconds = Math.floor((Date.now() - detectedAt) / 1000)
@@ -233,26 +242,25 @@ function formatAbuDhabiTime(timestamp: number): string {
 }
 
 async function sendTelegramAlert(opp: CompletedOpportunity): Promise<void> {
-  const directionLabel = opp.direction === 'up' ? 'صاعد 🟢' : 'هابط 🔴'
-  const trendLabel = opp.trend === 'bullish' ? 'صاعد 🟢' : opp.trend === 'bearish' ? 'هابط 🔴' : 'عرضي ⚪'
+  const strong = opp.direction === 'up' ? 'صاعد بقوة 🟢' : 'هابط بقوة 🔴'
+  const trendLabel = opp.trend === 'bullish' ? 'ترند صاعد 🟢' : opp.trend === 'bearish' ? 'ترند هابط 🔴' : 'ترند عرضي ⚪'
   const coinLabel = opp.baseCoin || opp.symbol.replace(/USDT$/, '')
+  const volumeLabel = opp.volumeRatio >= 1.2 ? 'سيولة مرتفعة' : opp.volumeRatio >= 0.8 ? 'سيولة طبيعية' : 'سيولة منخفضة'
   const lines = [
-    '🔔 <b>فرصة مؤكدة — ميل 4+/5 وتوافق 5/5</b>',
+    `📊 <b>إشارة تداول — ${coinLabel}/USDT</b>`,
     '',
-    `العملة: <b>${coinLabel}</b> (${opp.symbol})`,
-    `الاتجاه: ${directionLabel}`,
-    `حالة الترند: ${trendLabel}`,
-    `السعر الحالي: ${formatUsd(opp.price)}`,
+    `العملة: <b>${coinLabel}/USDT</b> (${opp.symbol})`,
+    `الاتجاه: <b>${strong}</b>`,
+    `الترند: ${trendLabel} · الميل ${opp.biasScore}/5 · التوافق ${opp.consensusScore}/5`,
+    `الشمعة: ${opp.patterns.length ? opp.patterns.join(' · ') : 'لا يوجد نمط واضح'}`,
+    `السيولة/الحجم: ${volumeLabel} (${opp.volumeRatio.toFixed(2)}×)`,
+    '',
+    `💵 السعر الحالي: ${formatUsd(opp.price)}`,
   ]
-  if (opp.entry !== null) lines.push(`دخول مرجعي: ${formatUsd(opp.entry)}`)
-  if (opp.target !== null) lines.push(`الهدف المبدئي: ${formatUsd(opp.target)}`)
-  if (opp.stop !== null) lines.push(`الوقف التقديري: ${formatUsd(opp.stop)}`)
-  lines.push(
-    `الميل الفني: ${opp.biasScore}/5`,
-    `التوافق الفني: ${opp.consensusScore}/5`,
-    `وقت الرصد: ${formatTimeAgoAr(opp.firstDetectedAt)}`,
-    `التوقيت المحلي (أبوظبي): ${formatAbuDhabiTime(opp.firstDetectedAt)}`,
-  )
+  if (opp.entry !== null) lines.push(`🎯 دخول: ${formatUsd(opp.entry)}`)
+  if (opp.target !== null) lines.push(`✅ جني الأرباح (TP): ${formatUsd(opp.target)}`)
+  if (opp.stop !== null) lines.push(`🛑 وقف الخسارة (SL): ${formatUsd(opp.stop)}`)
+  lines.push('', `⏱ الرصد: ${formatTimeAgoAr(opp.firstDetectedAt)} · ${formatAbuDhabiTime(opp.firstDetectedAt)}`)
   try {
     await fetch('/api/telegram', {
       method: 'POST',
@@ -502,20 +510,24 @@ export default function TradeDashboard() {
   const notifiedOpps = useRef(new Set<string>())
   const firstDetectionTimes = useRef(new Map<string, number>())
   const earlyMomentumCooldowns = useRef(new Map<string, number>())
+  const altUniverse = useRef<string[]>([])
+  const batchCursor = useRef(0)
+  const batchBusy = useRef(false)
+  const [altSignals, setAltSignals] = useState<AltSignal[]>([])
   const priceHistory = useRef(new Map<string, { time: number; price: number }[]>())
   const lastScanBatchAt = useRef(0)
   const marketKey = `/api/market?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}`
   const activeForecastKey = `${symbol}:${timeframe}`
   const { data: market, error: marketError, isLoading: marketLoading, mutate: refreshMarket } = useSWR<MarketSnapshot>(marketKey, fetcher, {
-    refreshInterval: 10000,
-    dedupingInterval: 9000,
-    revalidateOnFocus: false,
+    refreshInterval: 5000,
+    dedupingInterval: 4000,
+    revalidateOnFocus: true,
     keepPreviousData: true,
   })
   const { data: tickers, error: tickersError, isLoading: tickersLoading, mutate: refreshTickers } = useSWR<Ticker[]>('/api/markets', fetcher, {
-    refreshInterval: 10000,
-    dedupingInterval: 9000,
-    revalidateOnFocus: false,
+    refreshInterval: 5000,
+    dedupingInterval: 4000,
+    revalidateOnFocus: true,
     keepPreviousData: true,
   })
   const { data: contracts, error: contractsError, isLoading: contractsLoading } = useSWR<FuturesSymbol[]>('/api/symbols', fetcher, { revalidateOnFocus: false })
@@ -556,8 +568,10 @@ export default function TradeDashboard() {
     }
 
     const candidates = tickers.flatMap((ticker) => {
+      const base = ticker.symbol.replace(/USDT$/, '')
+      if (EXCLUDED_BASES.has(base)) return []
       const samples = priceHistory.current.get(ticker.symbol) ?? []
-      if (samples.length < 5 || ticker.volume24h < 25000) return []
+      if (samples.length < 5 || ticker.volume24h < ALTSCAN_MIN_VOLUME_24H) return []
       const latest = samples[samples.length - 1]
       const baseline = samples.find((sample) => now - sample.time >= 6000) ?? samples[0]
       if (!baseline || now - baseline.time < 3500 || baseline.price <= 0) return []
@@ -575,12 +589,25 @@ export default function TradeDashboard() {
         price: ticker.price,
         changePct,
         direction: sign > 0 ? 'up' as const : 'down' as const,
-        score: Math.abs(changePct) * (1 + alignedSteps / steps.length) + Math.min(0.5, Math.log10(ticker.volume24h / 25000) / 10),
+        score: Math.abs(changePct) * (1 + alignedSteps / steps.length) + Math.min(0.5, Math.log10(ticker.volume24h / ALTSCAN_MIN_VOLUME_24H) / 10),
         alignment: alignedSteps,
       }]
-    }).sort((a, b) => b.score - a.score).slice(0, 5)
+    })
 
-    setMomentumCandidates(candidates)
+    const universe = tickers
+      .filter((ticker) => {
+        const base = ticker.symbol.replace(/USDT$/, '')
+        return !EXCLUDED_BASES.has(base) && ticker.volume24h >= ALTSCAN_MIN_VOLUME_24H && Number.isFinite(ticker.price) && ticker.price > 0
+      })
+      .sort((left, right) => {
+        const moveScore = (left: Ticker) => Math.abs(left.change24h) + Math.log10(Math.max(1, left.volume24h / ALTSCAN_MIN_VOLUME_24H))
+        return moveScore(right) - moveScore(left)
+      })
+      .slice(0, MAX_SCAN_COINS)
+      .map((ticker) => ticker.symbol)
+    altUniverse.current = universe
+
+    setMomentumCandidates(candidates.sort((a, b) => b.score - a.score).slice(0, 5))
     if (now - lastScanBatchAt.current >= 10000) {
       lastScanBatchAt.current = now
       const nextSymbols = candidates.map((candidate) => candidate.symbol)
@@ -589,6 +616,35 @@ export default function TradeDashboard() {
       setScanDirections((previous) => previous.join(',') === nextDirections.join(',') ? previous : nextDirections)
     }
   }, [tickers])
+
+  useEffect(() => {
+    if (!contracts?.length || batchBusy.current) return
+    const universe = altUniverse.current.filter((symbol) => contracts.some((contract) => contract.symbol === symbol))
+    if (!universe.length) return
+    const chunkSize = 5
+    const start = batchCursor.current
+    const chunk: string[] = []
+    for (let index = 0; index < chunkSize; index += 1) {
+      chunk.push(universe[(start + index) % universe.length])
+    }
+    batchCursor.current = (start + chunkSize) % universe.length
+    batchBusy.current = true
+    fetch(`/api/scanner-batch?symbols=${encodeURIComponent(chunk.join(','))}`)
+      .then((response) => (response.ok ? response.json() : []))
+      .then((payload: unknown) => {
+        if (!Array.isArray(payload)) return
+        setAltSignals((previous) => {
+          const bySymbol = new Map(previous.map((signal) => [signal.symbol, signal]))
+          for (const signal of payload as AltSignal[]) bySymbol.set(signal.symbol, signal)
+          return [...bySymbol.values()]
+        })
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        batchBusy.current = false
+      })
+    // Re-arm on every ticker refresh so 100 coins rotate through in ~2 minutes at 10s polls.
+  }, [tickers, contracts])
 
   useEffect(() => {
     if (!momentumCandidates.length) return
@@ -628,37 +684,38 @@ export default function TradeDashboard() {
   }, [momentumCandidates])
 
   useEffect(() => {
-    if (!scannerSignals?.length) {
-      if (completedOpps.size > 0) setCompletedOpps(new Map())
-      return
-    }
-    const nextOpps = new Map<string, CompletedOpportunity>()
+    if (!altSignals.length) return
     const contractsMap = new Map((contracts ?? []).map((contract) => [contract.symbol, contract]))
     const tickerBySymbol = new Map((tickers ?? []).map((ticker) => [ticker.symbol, ticker]))
-    for (const signal of scannerSignals) {
+    const nextOpps = new Map<string, CompletedOpportunity>()
+    for (const signal of altSignals) {
       if (!signal.available) continue
-      const biasPass = signal.biasScore >= 4
-      const consensus5 = signal.consensusScore >= 5
-      if (biasPass && consensus5) {
-        const contract = contractsMap.get(signal.symbol)
-        const ticker = tickerBySymbol.get(signal.symbol)
-        if (!firstDetectionTimes.current.has(signal.symbol)) {
-          firstDetectionTimes.current.set(signal.symbol, Date.now())
-        }
-        nextOpps.set(signal.symbol, {
-          symbol: signal.symbol,
-          baseCoin: contract?.baseCoin ?? signal.symbol.slice(0, -4),
-          direction: signal.direction === 'down' ? 'down' : 'up',
-          biasScore: signal.biasScore,
-          consensusScore: signal.consensusScore,
-          entry: signal.entry,
-          target: signal.target,
-          stop: signal.stop,
-          price: ticker?.price ?? 0,
-          firstDetectedAt: firstDetectionTimes.current.get(signal.symbol) ?? Date.now(),
-          trend: signal.trend,
-        })
+      const base = signal.symbol.replace(/USDT$/, '')
+      if (EXCLUDED_BASES.has(base)) continue
+      const biasPass = signal.biasScore >= ALERT_MIN_BIAS
+      const confluencePass = signal.consensusScore >= ALERT_MIN_CONFLUENCE
+      if (!(biasPass && confluencePass)) continue
+      const contract = contractsMap.get(signal.symbol)
+      const ticker = tickerBySymbol.get(signal.symbol)
+      const direction = signal.biasSign < 0 ? 'down' as const : signal.direction === 'watch' ? (signal.trend === 'bearish' ? 'down' as const : 'up' as const) : signal.direction === 'down' ? 'down' as const : 'up' as const
+      if (!firstDetectionTimes.current.has(signal.symbol)) {
+        firstDetectionTimes.current.set(signal.symbol, Date.now())
       }
+      nextOpps.set(signal.symbol, {
+        symbol: signal.symbol,
+        baseCoin: contract?.baseCoin ?? signal.symbol.slice(0, -4),
+        direction,
+        biasScore: signal.biasScore,
+        consensusScore: signal.consensusScore,
+        entry: signal.entry,
+        target: signal.target,
+        stop: signal.stop,
+        price: ticker?.price ?? 0,
+        firstDetectedAt: firstDetectionTimes.current.get(signal.symbol) ?? Date.now(),
+        trend: signal.trend,
+        patterns: signal.patterns,
+        volumeRatio: signal.volumeRatio,
+      })
     }
     const newlyCompleted: CompletedOpportunity[] = []
     for (const [symbolKey, opp] of nextOpps) {
@@ -683,12 +740,14 @@ export default function TradeDashboard() {
       void sendTelegramAlert(latest)
       setTimeout(() => setAlertBanner((current) => current === latest ? null : current), 8000)
     }
-  }, [scannerSignals, contracts, tickers])
+  }, [altSignals, contracts, tickers])
 
   async function refreshScanner() {
     setScannerRefreshing(true)
     lastScanBatchAt.current = 0
-    await Promise.all([refreshTickers()])
+    batchCursor.current = 0
+    batchBusy.current = false
+    await Promise.all([refreshTickers(), refreshMarket()])
     setScanSymbols([])
     setScanDirections([])
     setTimeout(() => setScannerRefreshing(false), 600)
@@ -725,6 +784,8 @@ export default function TradeDashboard() {
       price: 50100,
       firstDetectedAt: Date.now(),
       trend: 'bullish',
+      patterns: ['ابتلاع صاعد'],
+      volumeRatio: 1.4,
     }
     void sendTelegramAlert(testOpp)
     try {
