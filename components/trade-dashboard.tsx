@@ -246,14 +246,14 @@ function formatAbuDhabiTime(timestamp: number): string {
 
 async function sendTelegramAlert(opp: CompletedOpportunity): Promise<void> {
   const strong = opp.direction === 'up' ? 'صاعد بقوة 🟢' : 'هابط بقوة 🔴'
-  const trendLabel = opp.trend === 'bullish' ? 'ترند صاعد 🟢' : opp.trend === 'bearish' ? 'ترند هابط 🔴' : 'ترند عرضي ⚪'
+  const trendLabel = opp.trend === 'bullish' ? 'اتجاه صاعد 🟢' : opp.trend === 'bearish' ? 'اتجاه هابط 🔴' : 'اتجاه عرضي ⚪'
   const coinLabel = opp.baseCoin || opp.symbol.replace(/USDT$/, '')
   const volumeLabel = opp.volumeRatio >= 1.2 ? 'سيولة مرتفعة' : opp.volumeRatio >= 0.8 ? 'سيولة طبيعية' : 'سيولة منخفضة'
   const lines = [
     `📊 <b>إشارة تداول — ${coinLabel}/USDT</b>`,
     '',
     `العملة: <b>${coinLabel}/USDT</b> (${opp.symbol})`,
-    `الاتجاه: <b>${strong}</b>`,
+    `الاتجاه: <b>${opp.direction === 'up' ? '🟢' : '🔴'}</b> <b>${strong}</b>`,
     `الترند: ${trendLabel} · الميل ${opp.biasScore}/5 · التوافق ${opp.consensusScore}/5`,
     `الشمعة: ${opp.patterns.length ? opp.patterns.join(' · ') : 'لا يوجد نمط واضح'}`,
     `السيولة/الحجم: ${volumeLabel} (${opp.volumeRatio.toFixed(2)}×)`,
@@ -394,10 +394,11 @@ function IndicatorStrip({ indicators, price }: { indicators?: MarketSnapshot['in
   const rsiTone = indicators.rsi > 60 ? 'ind-up' : indicators.rsi < 40 ? 'ind-down' : 'ind-flat'
   const emaSignal = last > indicators.ema21 && indicators.ema21 > indicators.ema50 ? 'صاعد' : last < indicators.ema21 && indicators.ema21 < indicators.ema50 ? 'هابط' : 'متقاطع'
   const emaTone = last > indicators.ema21 && indicators.ema21 > indicators.ema50 ? 'ind-up' : last < indicators.ema21 && indicators.ema21 < indicators.ema50 ? 'ind-down' : 'ind-flat'
-  const adxSignal = indicators.adx >= 25 ? 'اتجاه قوي' : indicators.adx >= 20 ? 'اتجاه ضعيف' : 'جانبي'
-  const adxTone = indicators.adx >= 25 ? 'ind-strong' : indicators.adx >= 20 ? 'ind-weak' : 'ind-flat'
-  const volSignal = indicators.volumeRatio >= 1.2 ? 'زخم عالي' : indicators.volumeRatio >= 0.8 ? 'زخم طبيعي' : 'زخم منخفض'
-  const volTone = indicators.volumeRatio >= 1.2 ? 'ind-strong' : indicators.volumeRatio >= 0.8 ? 'ind-flat' : 'ind-weak'
+  const downBias = indicators.bias < 0
+  const adxSignal = indicators.adx >= 25 ? (downBias ? 'اتجاه هابط قوي' : 'اتجاه صاعد قوي') : indicators.adx >= 20 ? (downBias ? 'اتجاه هابط ضعيف' : 'اتجاه صاعد ضعيف') : 'جانبي'
+  const adxTone = indicators.adx >= 20 ? (downBias ? 'ind-down' : 'ind-up') : 'ind-flat'
+  const volSignal = indicators.volumeRatio >= 1.2 ? (downBias ? 'زخم هابط قوي' : 'زخم صاعد قوي') : indicators.volumeRatio >= 0.8 ? 'زخم طبيعي' : 'زخم منخفض'
+  const volTone = indicators.volumeRatio >= 1.2 ? (downBias ? 'ind-down' : 'ind-up') : indicators.volumeRatio >= 0.8 ? 'ind-flat' : 'ind-weak'
   const signals = [
     { label: 'Volume', value: indicators.volumeRatio.toFixed(2) + '×', signal: volSignal, tone: volTone },
     { label: 'VWAP', value: formatPrice(indicators.vwap), signal: vwapSignal, tone: vwapTone },
@@ -567,7 +568,7 @@ export default function TradeDashboard() {
   const remainingLabel = `${String(Math.floor(timeRemaining / 60_000)).padStart(2, '0')}:${String(Math.floor((timeRemaining % 60_000) / 1000)).padStart(2, '0')}`
   const biasScore = indicators ? `${Math.min(5, Math.abs(indicators.bias))}/5` : '—'
   const selectedTrend = classifyTrend(indicators, displayedPrice)
-  const trendLabel = selectedTrend === 'bullish' ? 'ترند صاعد' : selectedTrend === 'bearish' ? 'ترند هابط' : 'عرضي'
+  const trendLabel = selectedTrend === 'bullish' ? 'اتجاه صاعد' : selectedTrend === 'bearish' ? 'اتجاه هابط' : 'عرضي'
   useEffect(() => {
     if (!tickers?.length) return
     const now = Date.now()
@@ -682,7 +683,7 @@ export default function TradeDashboard() {
       if (!canSendTelegram(now)) continue
       earlyMomentumCooldowns.current.set(candidate.symbol, now)
       telegramCoinCooldowns.current.set(candidate.symbol, now)
-      const directionLabel = candidate.direction === 'up' ? 'زخم صاعد 🟢' : 'زخم هابط 🔴'
+      const directionLabel = candidate.direction === 'up' ? 'زخم صاعد قوي 🟢' : 'زخم هابط قوي 🔴'
       const lines = [
         '⚡ <b>تنبيه زخم مبكر</b>',
         '',
