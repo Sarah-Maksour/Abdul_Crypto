@@ -472,6 +472,11 @@ button { font: inherit; }
 .indicator-consensus { display: flex; flex: 0 0 auto; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 7px 10px; border: 1px solid #3a5a52; border-radius: 8px; background: linear-gradient(135deg, rgba(38, 97, 71, .16), rgba(12, 20, 24, .6)); }
 .indicator-consensus small { color: #94a8a2; font-size: 8px; font-weight: 600; }
 .indicator-consensus b { color: #56d7a7; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; font-weight: 800; }
+.consensus-up { border-color: rgba(85, 214, 167, .4); background: linear-gradient(135deg, rgba(38, 97, 71, .18), rgba(12, 20, 24, .6)); }
+.consensus-up b { color: #56d7a7; }
+.consensus-down { border-color: rgba(255, 113, 131, .45); background: linear-gradient(135deg, rgba(116, 47, 60, .22), rgba(12, 20, 24, .6)); }
+.consensus-down b { color: #fb7185; }
+.consensus-down small { color: #fda4af; }
 
 .alert-banner { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 12px 16px; border-radius: 12px; animation: alert-pulse .5s ease-out; }
 .alert-banner svg { width: 20px; height: 20px; flex: 0 0 auto; }

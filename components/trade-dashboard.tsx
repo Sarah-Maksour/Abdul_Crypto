@@ -406,7 +406,10 @@ function IndicatorStrip({ indicators, price }: { indicators?: MarketSnapshot['in
     { label: 'EMA 20/50', value: formatPrice(indicators.ema21), signal: emaSignal, tone: emaTone },
     { label: 'ADX', value: indicators.adx.toFixed(1), signal: adxSignal, tone: adxTone },
   ]
-  const aligned = signals.filter((item) => item.tone === 'ind-up' || item.tone === 'ind-strong').length
+  const bullishAligned = signals.filter((item) => item.tone === 'ind-up' || item.tone === 'ind-strong').length
+  const bearishAligned = signals.filter((item) => item.tone === 'ind-down').length
+  const aligned = bullishAligned + bearishAligned
+  const consensusBearish = bearishAligned > bullishAligned
   return (
     <div className="indicator-strip" aria-label="المؤشرات الفنية">
       {signals.map((item) => (
@@ -416,8 +419,8 @@ function IndicatorStrip({ indicators, price }: { indicators?: MarketSnapshot['in
           <span className="indicator-signal">{item.signal}</span>
         </div>
       ))}
-      <div className="indicator-consensus">
-        <small>التوافق</small>
+      <div className={`indicator-consensus ${consensusBearish && aligned > 0 ? 'consensus-down' : aligned > 0 && bullishAligned > 0 ? 'consensus-up' : ''}`}>
+        <small>{consensusBearish && aligned >= 3 ? 'توافق هابط' : !consensusBearish && aligned >= 3 ? 'توافق صاعد' : 'التوافق'}</small>
         <b>{aligned}/5</b>
       </div>
     </div>
