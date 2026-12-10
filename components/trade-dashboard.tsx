@@ -675,7 +675,21 @@ export default function TradeDashboard() {
       if (!canSendTelegram(now)) continue
       earlyMomentumCooldowns.current.set(candidate.symbol, now)
       telegramCoinCooldowns.current.set(candidate.symbol, now)
-      const directionLabel = candidate.direction === 'up' ? 'زخم صاعد قوي 🟢' : 'زخم هابط قوي 🔴'
+      // Direction wording must follow the coin's evaluated bias/confluence, not the short-term bounce.
+      const evaluated = altSignals.find((signal) => signal.symbol === candidate.symbol && signal.available)
+      const evaluatedDirection: 'up' | 'down' | null = evaluated
+        ? evaluated.biasSign > 0
+          ? 'up'
+          : evaluated.biasSign < 0
+            ? 'down'
+            : evaluated.trend === 'bearish'
+              ? 'down'
+              : evaluated.trend === 'bullish'
+                ? 'up'
+                : null
+        : null
+      const alertDirection = evaluatedDirection ?? candidate.direction
+      const directionLabel = alertDirection === 'up' ? 'زخم صاعد قوي 🟢' : 'زخم هابط قوي 🔴'
       const lines = [
         '⚡ <b>تنبيه زخم مبكر</b>',
         '',
@@ -691,7 +705,7 @@ export default function TradeDashboard() {
         body: JSON.stringify({ text: lines.join('\n') }),
       }).catch(() => undefined)
     }
-  }, [momentumCandidates])
+  }, [momentumCandidates, altSignals])
 
   useEffect(() => {
     if (!altSignals.length) return
