@@ -378,7 +378,7 @@ function MarketSidebar({ tickers, contracts, selected, onSelect, busy, completed
           ) : (
             <div className="watch-loading">{normalizedQuery ? 'لا توجد عقود تطابق البحث.' : 'تعذّر تحميل عقود USDT الدائمة.'}</div>
           )}
-          <div className="watch-footer"><span className="live-dot" /> {query ? `نتائج البحث: ${rows.length}` : 'الأسعار تُحدّث كل 10 ثوانٍ'}</div>
+          <div className="watch-footer"><span className="live-dot" /> {query ? `نتائج البحث: ${rows.length}` : 'الأسعار تُحدّث كل 15 ثانية'}</div>
         </>
       )}
     </aside>
@@ -394,7 +394,7 @@ function IndicatorStrip({ indicators, price }: { indicators?: MarketSnapshot['in
   const rsiTone = indicators.rsi > 60 ? 'ind-up' : indicators.rsi < 40 ? 'ind-down' : 'ind-flat'
   const emaSignal = last > indicators.ema21 && indicators.ema21 > indicators.ema50 ? 'صاعد' : last < indicators.ema21 && indicators.ema21 < indicators.ema50 ? 'هابط' : 'متقاطع'
   const emaTone = last > indicators.ema21 && indicators.ema21 > indicators.ema50 ? 'ind-up' : last < indicators.ema21 && indicators.ema21 < indicators.ema50 ? 'ind-down' : 'ind-flat'
-  const downBias = indicators.bias < 0
+  const downBias = indicators.bias < 0 || indicators.patternDirection < 0
   const adxSignal = indicators.adx >= 25 ? (downBias ? 'اتجاه هابط قوي' : 'اتجاه صاعد قوي') : indicators.adx >= 20 ? (downBias ? 'اتجاه هابط ضعيف' : 'اتجاه صاعد ضعيف') : 'جانبي'
   const adxTone = indicators.adx >= 20 ? (downBias ? 'ind-down' : 'ind-up') : 'ind-flat'
   const volSignal = indicators.volumeRatio >= 1.2 ? (downBias ? 'زخم هابط قوي' : 'زخم صاعد قوي') : indicators.volumeRatio >= 0.8 ? 'زخم طبيعي' : 'زخم منخفض'
@@ -529,6 +529,7 @@ export default function TradeDashboard() {
     return true
   }
   const altUniverse = useRef<string[]>([])
+  const [universeCount, setUniverseCount] = useState(0)
   const batchCursor = useRef(0)
   const batchBusy = useRef(false)
   const [altSignals, setAltSignals] = useState<AltSignal[]>([])
@@ -563,7 +564,7 @@ export default function TradeDashboard() {
   const dashboardError = marketError ?? tickersError ?? contractsError
   const current = market?.candles.at(-1)
   const currentTicker = tickers?.find((item) => item.symbol === symbol)
-  const displayedPrice = currentTicker?.price ?? market?.price
+  const displayedPrice = market?.price ?? currentTicker?.price
   const displayedChange = currentTicker?.change24h
   const intervalMs = { '1m': 60_000, '5m': 5 * 60_000, '15m': 15 * 60_000, '1h': 60 * 60_000, '4h': 4 * 60 * 60_000 }[timeframe]
   const candleElapsed = current ? Math.max(0, Date.now() - current.time) % intervalMs : 0
@@ -624,6 +625,7 @@ export default function TradeDashboard() {
       .slice(0, MAX_SCAN_COINS)
       .map((ticker) => ticker.symbol)
     altUniverse.current = universe
+    setUniverseCount(universe.length)
 
     setMomentumCandidates(candidates.sort((a, b) => b.score - a.score).slice(0, 5))
     if (now - lastScanBatchAt.current >= 10000) {
@@ -939,7 +941,7 @@ export default function TradeDashboard() {
             candidates={momentumCandidates}
             signals={scannerSignals}
             loading={scannerLoading || !tickers}
-            totalSymbols={contracts?.length ?? 0}
+            totalSymbols={universeCount || contracts?.length || 0}
             onRefresh={refreshScanner}
             refreshing={scannerRefreshing}
             onSelect={selectSymbol}

@@ -63,7 +63,7 @@ export default function LiveScanner({
           <h2><Sparkles /> فرص قيد التشكّل</h2>
         </div>
         <div className="scanner-actions">
-          <span className="radar-live"><span className="live-dot" /> فحص كل 10 ثوانٍ</span>
+          <span className="radar-live"><span className="live-dot" /> فحص كل 15 ثانية</span>
           <button type="button" className="notification-button" onClick={onRefresh} disabled={refreshing}>
             {refreshing ? <span className="spinner" /> : <RefreshCw />}
             {refreshing ? 'جارٍ التحديث' : 'تحديث'}
@@ -72,8 +72,8 @@ export default function LiveScanner({
       </div>
 
       <div className="scanner-summary">
-        <span><b>{totalSymbols.toLocaleString('en-US')}</b> عقد USDT دائم تحت المراقبة</span>
-        <span>السعر كل 10 ثوانٍ · تأكيد شموع أعلى 5 مرشحين كل 10 ثوانٍ</span>
+        <span><b>{totalSymbols.toLocaleString('en-US')}</b> عقد بديل USDT تحت المراقبة</span>
+        <span>السعر كل 15 ثانية · تأكيد شموع أعلى 5 مرشحين كل 10 ثوانٍ</span>
       </div>
 
       {candidates.length === 0 ? (
