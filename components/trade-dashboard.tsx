@@ -206,7 +206,7 @@ const TELEGRAM_RATE_WINDOW_MS = 60 * 1000
 const EARLY_MOMENTUM_MIN_ALIGNMENT = 3
 const ANTI_CHASE_MAX_STRETCH_PCT = 1.2
 const ANTI_CHASE_MAX_CANDLE_PCT = 0.9
-const EXCLUDED_BASES = new Set(['BTC', 'ETH', 'SOL', 'XAUT'])
+const EXCLUDED_BASES = new Set(['BTC', 'ETH', 'SOL', 'XAUT', 'NVDA', 'TSLA', 'AAPL', 'MSFT', 'META', 'AMZN', 'GOOGL', 'COIN', 'MSTR', 'SPX', 'NDX'])
 const MAX_SCAN_COINS = 100
 const ALTSCAN_MIN_VOLUME_24H = 1_000_000
 const ALERT_MIN_BIAS = 4
@@ -276,23 +276,7 @@ async function sendTelegramAlert(opp: CompletedOpportunity): Promise<void> {
 }
 
 function playAlertSound() {
-  try {
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    const ctx = new AudioContextClass()
-    const oscillator = ctx.createOscillator()
-    const gain = ctx.createGain()
-    oscillator.connect(gain)
-    gain.connect(ctx.destination)
-    oscillator.type = 'sine'
-    oscillator.frequency.setValueAtTime(880, ctx.currentTime)
-    oscillator.frequency.setValueAtTime(660, ctx.currentTime + 0.15)
-    gain.gain.setValueAtTime(0.3, ctx.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4)
-    oscillator.start(ctx.currentTime)
-    oscillator.stop(ctx.currentTime + 0.4)
-  } catch {
-    // AudioContext may be unavailable; silently ignore.
-  }
+  // Sound effects disabled by request — alerts are visual and via Telegram only.
 }
 
 function MarketSidebar({ tickers, contracts, selected, onSelect, busy, completedOpportunities }: { tickers?: Ticker[]; contracts?: FuturesSymbol[]; selected: SymbolKey; onSelect: (symbol: SymbolKey) => void; busy: boolean; completedOpportunities: Map<string, CompletedOpportunity> }) {
@@ -385,7 +369,7 @@ function MarketSidebar({ tickers, contracts, selected, onSelect, busy, completed
   )
 }
 
-function IndicatorStrip({ indicators, price }: { indicators?: MarketSnapshot['indicators']; price?: number }) {
+function IndicatorStrip({ indicators, price, overrideDirection }: { indicators?: MarketSnapshot['indicators']; price?: number; overrideDirection?: 'up' | 'down' }) {
   if (!indicators) return null
   const last = price ?? 0
   const vwapSignal = last > indicators.vwap ? 'صاعد' : last < indicators.vwap ? 'هابط' : 'متوازن'
@@ -394,7 +378,7 @@ function IndicatorStrip({ indicators, price }: { indicators?: MarketSnapshot['in
   const rsiTone = indicators.rsi > 60 ? 'ind-up' : indicators.rsi < 40 ? 'ind-down' : 'ind-flat'
   const emaSignal = last > indicators.ema21 && indicators.ema21 > indicators.ema50 ? 'صاعد' : last < indicators.ema21 && indicators.ema21 < indicators.ema50 ? 'هابط' : 'متقاطع'
   const emaTone = last > indicators.ema21 && indicators.ema21 > indicators.ema50 ? 'ind-up' : last < indicators.ema21 && indicators.ema21 < indicators.ema50 ? 'ind-down' : 'ind-flat'
-  const downBias = indicators.bias < 0 || indicators.patternDirection < 0
+  const downBias = overrideDirection ? overrideDirection === 'down' : indicators.bias < 0 || indicators.patternDirection < 0
   const adxSignal = indicators.adx >= 25 ? (downBias ? 'اتجاه هابط قوي' : 'اتجاه صاعد قوي') : indicators.adx >= 20 ? (downBias ? 'اتجاه هابط ضعيف' : 'اتجاه صاعد ضعيف') : 'جانبي'
   const adxTone = indicators.adx >= 20 ? (downBias ? 'ind-down' : 'ind-up') : 'ind-flat'
   const volSignal = indicators.volumeRatio >= 1.2 ? (downBias ? 'زخم هابط قوي' : 'زخم صاعد قوي') : indicators.volumeRatio >= 0.8 ? 'زخم طبيعي' : 'زخم منخفض'
@@ -572,7 +556,10 @@ export default function TradeDashboard() {
   const remainingLabel = `${String(Math.floor(timeRemaining / 60_000)).padStart(2, '0')}:${String(Math.floor((timeRemaining % 60_000) / 1000)).padStart(2, '0')}`
   const biasScore = indicators ? `${Math.min(5, Math.abs(indicators.bias))}/5` : '—'
   const selectedTrend = classifyTrend(indicators, displayedPrice)
-  const trendLabel = selectedTrend === 'bullish' ? 'اتجاه صاعد' : selectedTrend === 'bearish' ? 'اتجاه هابط' : 'عرضي'
+  const activeAlert = alertBanner?.symbol === symbol ? alertBanner : undefined
+  const cardDirection = activeAlert ? activeAlert.direction : selectedTrend === 'bullish' ? 'up' : selectedTrend === 'bearish' ? 'down' : undefined
+  const trendLabel = cardDirection === 'up' ? 'اتجاه صاعد' : cardDirection === 'down' ? 'اتجاه هابط' : 'عرضي'
+  const cardBiasScore = activeAlert ? `${activeAlert.biasScore}/5` : biasScore
   useEffect(() => {
     if (!tickers?.length) return
     const now = Date.now()
@@ -929,10 +916,10 @@ export default function TradeDashboard() {
             <div className="pattern-strip">
               <div className="pattern-icon"><Waves /></div>
               <div className="pattern-copy"><small>النمط على آخر شمعة مغلقة</small><b>{indicators?.patterns.join(' · ') ?? 'جارٍ قراءة الشموع'}</b></div>
-              <span className={`bias-chip ${selectedTrend === 'bullish' ? 'bias-up' : selectedTrend === 'bearish' ? 'bias-down' : 'bias-neutral'}`}>{selectedTrend === 'bullish' ? <TrendingUp /> : selectedTrend === 'bearish' ? <TrendingDown /> : <Activity />}{trendLabel} · {biasScore}</span>
+              <span className={`bias-chip ${cardDirection === 'up' ? 'bias-up' : cardDirection === 'down' ? 'bias-down' : 'bias-neutral'}`}>{cardDirection === 'up' ? <TrendingUp /> : cardDirection === 'down' ? <TrendingDown /> : <Activity />}{trendLabel} · {cardBiasScore}</span>
             </div>
 
-            <IndicatorStrip indicators={indicators} price={displayedPrice} />
+            <IndicatorStrip indicators={indicators} price={displayedPrice} overrideDirection={cardDirection} />
           </section>
 
           <ForecastPanel forecast={currentForecast} loading={marketLoading} error={forecastFor === activeForecastKey ? forecastError : undefined} onGenerate={generateForecast} generating={isMutating} currentPrice={displayedPrice} />

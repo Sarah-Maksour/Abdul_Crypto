@@ -73,7 +73,7 @@ export default function LiveScanner({
 
       <div className="scanner-summary">
         <span><b>{totalSymbols.toLocaleString('en-US')}</b> عقد بديل USDT تحت المراقبة</span>
-        <span>السعر كل 15 ثانية · تأكيد شموع أعلى 5 مرشحين كل 10 ثوانٍ</span>
+        <span>السعر كل 15 ثانية · تأكيد شموع أعلى 5 مرشحين كل 15 ثانية</span>
       </div>
 
       {candidates.length === 0 ? (

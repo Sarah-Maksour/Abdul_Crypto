@@ -13,27 +13,30 @@
 ## Visual design & UX direction
 
 - Dashboard UI with bias/trend chips and pattern strips; styling and layout must not be touched when making targeted logic changes.
-- Server provides per-coin trend state via `FuturesSignal` type; client renders it directly rather than recomputing — alerts must read live dashboard state at evaluation time so they never contradict the UI card.
-- Direction-aware UI coloring convention: confluence/bias indicators must switch red (bearish, e.g. "توافق هابط" via `.consensus-down`) and green (bullish, "توافق صاعد" via `.consensus-up`) with neutral styling below alignment threshold — never static green on bearish data.
+- Server provides per-coin trend state via `FuturesSignal` type; client renders it directly rather than recomputing.
+- Direction-aware UI coloring convention: confluence/bias indicators switch red (bearish, "توافق هابط" via `.consensus-down`) and green (bullish, "توافق صاعد" via `.consensus-up`) with neutral styling below alignment threshold — never static green on bearish data.
+- Top alert banner and the coin card must never contradict: when an active alert's coin is selected, the card's direction chip (icon, "اتجاه صاعد/هابط" wording, color), bias score, indicator strip wording, and consensus coloring derive from the alert itself; fallback to own signal when no alert active.
+- Alerts are visual-only (in-app banner + Telegram); all alert sound effects (Web Audio beeps, audio elements, chimes) are muted — do not reintroduce audio triggers.
 
 ## Decisions, constraints & rationale
 
 - `.bolt/prompt` is authoritative for global instructions (currently empty).
-- Deployment environment expects `package.json` at root `/home/project/package.json`; recurring issue: files nested in `project/` subfolder must be moved to root.
+- Deployment expects `package.json` at root `/home/project/package.json`; recurring issue: files nested in `project/` subfolder must be moved to root.
 - TypeScript strict: unused variables fail builds; cleanup required after refactors.
-- Scan universe: up to 100 USDT perp alts ranked by volatility + volume (min 24h volume 1,000,000 USDT); BTC, ETH, SOL, and commodity pairs (XAUT) explicitly excluded. Ticker-based universe filter on client.
-- Scanner API caps at 5 symbols/request; new batch route rotates chunks of 5 every 5s tick (full universe ~100s cycle, strongest movers first).
-- Alert trigger: Bias/Trend ≥4/5 AND Confluence ≥4/5, for both Bullish (صاعد بقوة) and Bearish (هابط بقوة) equally; direction from server bias sign so bearish is never filtered.
-- Trend classification: ≥2/3 direction votes AND ADX ≥20 (votes: price vs VWAP, EMA21 vs EMA50, RSI 60/40). Explicit Bearish state prevents downtrends misclassified as Sideways.
-- Confluence (x/5) is direction-aware in batch scanner route: when bias is negative (`upward` false), three directional votes flip to bearish conditions (price < VWAP, RSI < 40, price < EMA21 with EMA21 < EMA50); non-directional votes (ADX ≥ 25, volume ratio ≥ 1.2) count either way — verified bearish setups can reach 5/5. No changes made here.
-- UI "التوافق" badge bug fixed in `IndicatorStrip` (`components/trade-dashboard.tsx`): previously counted only green (`ind-up`/`ind-strong`) chips, showing misleading low number in green on bearish setups. Now counts bullish/bearish aligned chips separately (`bullishAligned`/`bearishAligned`, `consensusBearish` comparison) and applies conditional label + `.consensus-up`/`.consensus-down` classes (added to stylesheet next to `.indicator-consensus`).
-- Message format: structured Arabic signal — coin pair, direction, candle pattern, liquidity/volume summary, current price, Entry, TP, SL, detection age, Abu Dhabi time. Entry/TP/SL formulas unchanged from original.
-- Polling: market data/prices every 5s (was 10s); immediate scan on load and manual refresh; dedup resets when a coin drops below threshold (per-coin 5-min cooldown applies while it stays qualified).
-- Telegram bot credentials/webhook must not be modified during logic updates.
-- Safe contract parsing kept unchanged.
+- Scan universe: up to 100 USDT perp alts ranked by volatility + volume (min 24h volume 1,000,000 USDT); excluded: BTC, ETH, SOL, XAUT, plus non-crypto tickers (NVDA, TSLA, AAPL, MSFT, META, AMZN, GOOGL, COIN, MSTR, SPX, NDX) filtered from the altcoin alert pool. Ticker-based universe filter on client.
+- Polling is 15s (user-corrected from earlier 5s); scanner panel text must match ("كل 15 ثانية" candle confirmation) — keep UI copy in sync with polling intervals.
+- Scanner API caps at 5 symbols/request; batch route rotates chunks of 5 every 5s tick (full universe ~100s cycle, strongest movers first).
+- Alert trigger: Bias/Trend ≥4/5 AND Confluence ≥4/5, for Bullish (صاعد بقوة) and Bearish (هابط بقوة) equally; direction from server bias sign so bearish is never filtered.
+- Trend classification: ≥2/3 direction votes AND ADX ≥20 (price vs VWAP, EMA21 vs EMA50, RSI 60/40). Explicit Bearish state prevents downtrends misclassified as Sideways.
+- Confluence (x/5) is direction-aware in batch route: negative bias flips three votes to bearish conditions; non-directional votes (ADX ≥ 25, volume ratio ≥ 1.2) count either way. No changes made here.
+- `IndicatorStrip` consensus badge counts bullish/bearish aligned chips separately (`bullishAligned`/`bearishAligned`, `consensusBearish`) with conditional label + `.consensus-up`/`.consensus-down` classes.
+- Message format: structured Arabic signal — pair, direction, candle pattern, liquidity/volume summary, price, Entry, TP, SL, detection age, Abu Dhabi time. Entry/TP/SL formulas unchanged.
+- Dedup resets when a coin drops below threshold; per-coin 5-min cooldown while qualified.
+- Telegram bot credentials/webhook must not be modified; safe contract parsing kept unchanged.
 
 ## Open questions & assumptions
 
 - Unknown: exact deployment platform, full feature inventory beyond scanner/alerts/dashboard.
 - Assumption: indicator thresholds in code are source of truth; user may fine-tune later.
-- Assumption: 5s polling and ~100s full-universe cycle are acceptable to user; may request faster cycles.
+- Assumption: 15s polling and ~100s full-universe cycle are acceptable; user may request faster cycles.
+- Assumption: stock/commodity perp tickers appearing in API results motivated the expanded exclusion list; more tickers may need adding later.
